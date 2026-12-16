@@ -924,18 +924,20 @@ export function enableCinematicShowroom({
  * Modo Vista en Primera Persona ("Sin Papel" Preview):
  * - W/S/A/D (o Flechas): recorrer horizontalmente a nivel de mirada
  * - Q: subir altura de la vista | E: bajar altura de la vista hasta nivel del piso
+ * - Scroll mouse: Zoom Out hasta vista aérea completa del plano / Zoom In a nivel persona
  * - Arrastrar mouse / dedo: mirar alrededor | ESC: volver a vista orbital
  */
 export function createFirstPersonController(THREE, camera, controls, domElement, opts = {}) {
   const startPos = opts.startPos || [0, 1.62, 0];
   const lookTarget = opts.lookTarget || [0, 1.18, -2.0];
+  const eyeHeight = startPos[1];
   const minY = typeof opts.minY === 'number' ? opts.minY : 0.14;
   const maxY = typeof opts.maxY === 'number' ? opts.maxY : 6.80;
   const moveSpeed = typeof opts.moveSpeed === 'number' ? opts.moveSpeed : 2.7;
   const vertSpeed = typeof opts.vertSpeed === 'number' ? opts.vertSpeed : 1.75;
   const defaultFov = typeof opts.defaultFov === 'number' ? opts.defaultFov : 58;
-  const minFov = typeof opts.minFov === 'number' ? opts.minFov : 22;
-  const maxFov = typeof opts.maxFov === 'number' ? opts.maxFov : 82;
+  const overviewFov = typeof opts.overviewFov === 'number' ? opts.overviewFov : 48;
+  const overviewPitch = -1.555;
   const onToggle = typeof opts.onToggle === 'function' ? opts.onToggle : null;
   const onToast = typeof opts.onToast === 'function' ? opts.onToast : null;
   const modelRef = opts.model || null;
@@ -945,6 +947,15 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
   let active = false;
   let yaw = 0;
   let pitch = 0;
+  const basePos = new THREE.Vector3(startPos[0], startPos[1], startPos[2]);
+  let basePitch = 0;
+  let defaultEyePitch = 0;
+  let initialYaw = 0;
+  let zoomT = 0;
+  let targetZoomT = 0;
+  const overviewPos = new THREE.Vector3(0, 14, 0);
+  let lastOverviewAspect = 0;
+  let fpCeilingsShown = true;
   let savedOrbit = null;
   let prevRoofVis = false;
   let prevRoofY = 0;
@@ -1063,7 +1074,106 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
   let zoomEl = null;
 
   function syncZoomReadout() {
-    if (zoomEl) zoomEl.textContent = `Zoom: ${(defaultFov / camera.fov).toFixed(1)}×`;
+    if (!zoomEl) return;
+    if (zoomT < 0.08) zoomEl.textContent = 'Vista: Persona';
+    else if (zoomT >= 0.88) zoomEl.textContent = 'Vista: Plano Superior';
+    else zoomEl.textContent = `Vista: ${Math.round(zoomT * 100)}% Aérea`;
+  }
+
+  function setFpCeilingsVisible(show) {
+    if (show === fpCeilingsShown) return;
+    fpCeilingsShown = show;
+    if (modelRef && modelRef.roofGroup) modelRef.roofGroup.visible = show;
+    if (n1CeilingGroup) n1CeilingGroup.visible = show;
+    if (ledsN1Group) ledsN1Group.visible = show;
+    if (ledsN2Group) ledsN2Group.visible = show;
+  }
+
+  function isIgnoredForOverview(obj) {
+    let cur = obj;
+    while (cur) {
+      if (
+        cur === modelRef?.roofGroup ||
+        cur === n1CeilingGroup ||
+        cur === ledsN1Group ||
+        cur === ledsN2Group ||
+        (cur.name && (
+          cur.name.startsWith('Cotas_') ||
+          cur.name === 'ShadowRoofCaster' ||
+          cur.name === 'FirstPersonCeilingN1' ||
+          cur.name === 'FirstPersonLEDsN1' ||
+          cur.name === 'FirstPersonLEDsN2'
+        ))
+      ) return true;
+      if (!cur.visible) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  function computeOverviewPose() {
+    const box = new THREE.Box3();
+    if (modelRef && modelRef.root) {
+      modelRef.root.updateMatrixWorld(true);
+      const tmpBox = new THREE.Box3();
+      modelRef.root.traverse((o) => {
+        if (!o.isMesh || !o.geometry) return;
+        if (isIgnoredForOverview(o)) return;
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        if (!o.geometry.boundingBox || o.geometry.boundingBox.isEmpty()) return;
+        tmpBox.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+        box.union(tmpBox);
+      });
+    }
+    const center = new THREE.Vector3(0, 1.2, 0);
+    const size = new THREE.Vector3(12, 3, 10);
+    if (!box.isEmpty()) {
+      box.getCenter(center);
+      box.getSize(size);
+    }
+    const sx = Math.max(4, size.x);
+    const sz = Math.max(4, size.z);
+    const maxYBox = box.isEmpty() ? 3.0 : box.max.y;
+    const aspect = camera.aspect || 1.5;
+    lastOverviewAspect = aspect;
+    const tanV = Math.tan(THREE.MathUtils.degToRad(overviewFov * 0.5));
+    const tanH = Math.max(0.05, tanV * aspect);
+    const sinY = Math.abs(Math.sin(initialYaw));
+    const cosY = Math.abs(Math.cos(initialYaw));
+    const vertSpan = Math.max(sz, sx * sinY + sz * cosY);
+    const horizSpan = Math.max(sx, sx * cosY + sz * sinY);
+    const needH_z = (vertSpan * 0.88) / tanV;
+    const needH_x = (horizSpan * 0.78) / tanH;
+    const overviewY = Math.min(55, Math.max(maxYBox + 4.5, center.y + Math.max(needH_z, needH_x)));
+    const hudOffset = Math.max(2.0, vertSpan * 0.16);
+    overviewPos.set(
+      center.x + Math.sin(initialYaw) * hudOffset,
+      overviewY,
+      center.z + Math.cos(initialYaw) * hudOffset
+    );
+  }
+
+  function applyCameraPose() {
+    const e = zoomT * zoomT * (3 - 2 * zoomT);
+    const ey = Math.pow(zoomT, 1.28);
+    camera.position.set(
+      basePos.x + (overviewPos.x - basePos.x) * e,
+      basePos.y + (overviewPos.y - basePos.y) * ey,
+      basePos.z + (overviewPos.z - basePos.z) * e
+    );
+    pitch = basePitch + (overviewPitch - basePitch) * e;
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    const nextFov = defaultFov + (overviewFov - defaultFov) * e;
+    if (Math.abs(camera.fov - nextFov) > 0.05) {
+      camera.fov = nextFov;
+      camera.updateProjectionMatrix();
+    }
+    setFpCeilingsVisible(zoomT <= 0.14);
+    if (sceneRef) {
+      fpLight.position.set(camera.position.x, camera.position.y + 0.25, camera.position.z);
+    }
+    if (heightEl) heightEl.textContent = `Alt: ${camera.position.y.toFixed(2)} m`;
+    syncZoomReadout();
   }
 
   function ensureHintPill() {
@@ -1099,11 +1209,11 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
       ].join(';');
       existing.innerHTML =
         '<span style="color:#fde68a;">🚶 1ª Persona</span>' +
-        '<span style="color:#cbd5e1;font-weight:600;">W S A D recorrer · Arrastrar mirar · Scroll zoom</span>' +
+        '<span style="color:#cbd5e1;font-weight:600;">W S A D recorrer · Arrastrar mirar · Scroll: Persona ↔ Plano</span>' +
         '<button type="button" id="fpBtnQ" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#fff;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">Q ↑ Subir</button>' +
         '<button type="button" id="fpBtnE" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#fff;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">E ↓ Bajar</button>' +
         '<span id="fpHeightReadout" style="color:#5eead4;font-variant-numeric:tabular-nums;">Alt: 1.62 m</span>' +
-        '<span id="fpZoomReadout" style="color:#93c5fd;font-variant-numeric:tabular-nums;">Zoom: 1.0×</span>' +
+        '<span id="fpZoomReadout" style="color:#93c5fd;font-variant-numeric:tabular-nums;">Vista: Persona</span>' +
         '<button type="button" id="fpBtnExit" style="border:1px solid rgba(248,113,113,0.45);background:rgba(239,68,68,0.18);color:#fecaca;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">Salir (ESC)</button>';
       document.body.appendChild(existing);
     }
@@ -1174,18 +1284,12 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
     lastX = e.clientX;
     lastY = e.clientY;
     yaw -= dx * 0.0052;
-    pitch = Math.max(-1.38, Math.min(1.38, pitch - dy * 0.0044));
-    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    basePitch = Math.max(-1.38, Math.min(1.38, basePitch - dy * 0.0044));
+    applyCameraPose();
   };
   const onPtrUp = (e) => {
     if (dragPtr === e.pointerId) dragPtr = null;
   };
-
-  function applyFov(nextFov) {
-    camera.fov = Math.max(minFov, Math.min(maxFov, nextFov));
-    camera.updateProjectionMatrix();
-    syncZoomReadout();
-  }
 
   const onWheel = (e) => {
     if (!active) return;
@@ -1193,8 +1297,19 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
     const rawDelta = e.deltaMode === 1 ? e.deltaY * 24 : e.deltaY;
     if (!rawDelta) return;
     e.preventDefault();
-    const step = Math.sign(rawDelta) * Math.min(7, Math.max(1.5, Math.abs(rawDelta) * 0.04));
-    applyFov(camera.fov + step);
+    if (Math.abs((camera.aspect || 1.5) - lastOverviewAspect) > 0.02) {
+      computeOverviewPose();
+    }
+    const step = Math.sign(rawDelta) * Math.min(0.24, Math.max(0.018, Math.abs(rawDelta) * 0.0014));
+    targetZoomT = Math.max(0, Math.min(1, targetZoomT + step));
+    if (rawDelta < 0 && targetZoomT <= 0.08) {
+      basePos.y += (eyeHeight - basePos.y) * 0.35;
+      basePitch += (defaultEyePitch - basePitch) * 0.35;
+      if (targetZoomT === 0) {
+        if (Math.abs(basePos.y - eyeHeight) < 0.05) basePos.y = eyeHeight;
+        if (Math.abs(basePitch - defaultEyePitch) < 0.04) basePitch = defaultEyePitch;
+      }
+    }
   };
 
   window.addEventListener('keydown', onKeyDown);
@@ -1226,7 +1341,7 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
     };
     active = true;
     controls.enabled = false;
-    camera.position.set(startPos[0], startPos[1], startPos[2]);
+    basePos.set(startPos[0], startPos[1], startPos[2]);
     camera.near = 0.05;
     camera.fov = defaultFov;
     camera.updateProjectionMatrix();
@@ -1235,9 +1350,13 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
     const dy = lookTarget[1] - startPos[1];
     const dz = lookTarget[2] - startPos[2];
     yaw = Math.atan2(-dx, -dz);
+    initialYaw = yaw;
     const horiz = Math.hypot(dx, dz) || 1e-4;
-    pitch = Math.max(-1.35, Math.min(1.35, Math.atan2(dy, horiz)));
-    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    basePitch = Math.max(-1.35, Math.min(1.35, Math.atan2(dy, horiz)));
+    defaultEyePitch = Math.max(-0.35, Math.min(0.25, basePitch));
+    zoomT = 0;
+    targetZoomT = 0;
+    fpCeilingsShown = true;
 
     // En 1ª Persona encender techo sólido opaco solo sobre ambientes techados (terrazas siguen al cielo)
     if (modelRef && modelRef.roofGroup) {
@@ -1272,15 +1391,13 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
         }
       });
     }
-    if (sceneRef) {
-      fpLight.position.set(startPos[0], startPos[1] + 0.25, startPos[2]);
-      if (!fpLight.parent) sceneRef.add(fpLight);
-    }
+    if (sceneRef && !fpLight.parent) sceneRef.add(fpLight);
 
+    computeOverviewPose();
+    applyCameraPose();
     syncUI();
-    syncZoomReadout();
     onToggle?.(true);
-    onToast?.('Vista 1ª Persona · Techo y LEDs activos · WASD mover · Q↑ / E↓ altura · Scroll zoom');
+    onToast?.('Vista 1ª Persona · Techo y LEDs activos · WASD mover · Q↑ / E↓ altura · Scroll: Persona ↔ Plano Superior');
   }
 
   function exit() {
@@ -1342,15 +1459,25 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
     },
     setLook(newYaw, newPitch) {
       if (typeof newYaw === 'number') yaw = newYaw;
-      if (typeof newPitch === 'number') pitch = Math.max(-1.38, Math.min(1.38, newPitch));
-      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+      if (typeof newPitch === 'number') basePitch = Math.max(-1.38, Math.min(1.38, newPitch));
+      applyCameraPose();
     },
     getLook() {
       return { yaw, pitch };
     },
     getFov: () => camera.fov,
     setFov: (fov) => {
-      if (active && typeof fov === 'number') applyFov(fov);
+      if (active && typeof fov === 'number') {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
+    },
+    getZoomLevel: () => zoomT,
+    setZoomLevel: (t) => {
+      if (!active || typeof t !== 'number') return;
+      targetZoomT = zoomT = Math.max(0, Math.min(1, t));
+      computeOverviewPose();
+      applyCameraPose();
     },
     update(dt = 0.016) {
       if (!active) return false;
@@ -1366,17 +1493,17 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
         const fz = -Math.cos(yaw);
         const rx = Math.cos(yaw);
         const rz = -Math.sin(yaw);
-        camera.position.x += (fx * nf + rx * ns) * moveSpeed * dt;
-        camera.position.z += (fz * nf + rz * ns) * moveSpeed * dt;
+        const spd = moveSpeed * (1 + zoomT * 1.2);
+        basePos.x += (fx * nf + rx * ns) * spd * dt;
+        basePos.z += (fz * nf + rz * ns) * spd * dt;
       }
       if (vert !== 0) {
-        camera.position.y = Math.max(minY, Math.min(maxY, camera.position.y + vert * vertSpeed * dt));
+        basePos.y = Math.max(minY, Math.min(maxY, basePos.y + vert * vertSpeed * dt));
       }
-      camera.rotation.set(pitch, yaw, 0, 'YXZ');
-      if (sceneRef) {
-        fpLight.position.set(camera.position.x, camera.position.y + 0.25, camera.position.z);
-      }
-      if (heightEl) heightEl.textContent = `Alt: ${camera.position.y.toFixed(2)} m`;
+      const alpha = 1 - Math.exp(-12 * Math.min(0.10, dt));
+      zoomT += (targetZoomT - zoomT) * alpha;
+      if (Math.abs(targetZoomT - zoomT) < 0.001) zoomT = targetZoomT;
+      applyCameraPose();
       return true;
     },
     dispose() {
