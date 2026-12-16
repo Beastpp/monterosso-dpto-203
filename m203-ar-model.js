@@ -873,10 +873,10 @@ export function createM203Model(THREE) {
     addPart(dg, new THREE.CylinderGeometry(0.13, 0.07, 0.06, 16), mats.terracotta, 0, 0.798, 0);
   }
   const chairs = [
-    [dtX, dtZ - 0.56, 0],
-    [dtX, dtZ + 0.56, Math.PI],
-    [dtX - 0.56, dtZ, Math.PI / 2],
-    [dtX + 0.56, dtZ, -Math.PI / 2],
+    [dtX, dtZ - 0.62, Math.PI],
+    [dtX, dtZ + 0.62, 0],
+    [dtX - 0.62, dtZ, -Math.PI / 2],
+    [dtX + 0.62, dtZ, Math.PI / 2],
   ];
   for (const [cx, cz, ry] of chairs) {
     addDetailedDiningChair(furnitureGroup, cx, cz, ry);
