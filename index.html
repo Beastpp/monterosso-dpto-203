@@ -303,7 +303,7 @@
       </div>
     </div>
     <div class="hud-top-actions">
-      <a href="m203-hoja-ar-a4.pdf?v=1" target="_blank" rel="noopener" class="pill-btn is-gold" title="Descargar o imprimir hoja A4">
+      <a href="m203-hoja-ar-a4.pdf?v=2" target="_blank" rel="noopener" class="pill-btn is-gold" title="Descargar o imprimir hoja A4">
         <span>Hoja A4 PDF</span>
       </a>
     </div>
@@ -354,8 +354,8 @@
         </button>
       </div>
       <div class="launch-foot">
-        <a href="m203-hoja-ar-a4.pdf?v=1" download="monterosso-203-hoja-ar-a4.pdf">Descargar Hoja A4 (PDF)</a>
-        <a href="m203-hoja-ar-a4.png?v=1" download="monterosso-203-hoja-ar-a4.png">Imagen A4 (PNG)</a>
+        <a href="m203-hoja-ar-a4.pdf?v=2" download="monterosso-203-hoja-ar-a4.pdf">Descargar Hoja A4 (PDF)</a>
+        <a href="m203-hoja-ar-a4.png?v=2" download="monterosso-203-hoja-ar-a4.png">Imagen A4 (PNG)</a>
         <span>Jr. Pedro Ruiz Gallo 280, Breña</span>
       </div>
     </div>
@@ -527,10 +527,10 @@
       if (!AROpt) AROpt = await import('./ar-optimizer.js?v=1');
 
       try {
-        const r = await fetch('./m203-ar-config.json?v=1');
+        const r = await fetch('./m203-ar-config.json?v=2');
         if (r.ok) cfg = await r.json();
       } catch (_) {}
-      AROpt.preloadARAssets('./m203-target.mind?v=1');
+      AROpt.preloadARAssets('./m203-target.mind?v=2');
     }
 
     function applyModelState(m) {
@@ -679,7 +679,7 @@
             solarConfig: { windowSun: false, castShadow: false },
           });
 
-          new THREE.TextureLoader().load('./m203-hoja-ar-a4.png?v=1', (tex) => {
+          new THREE.TextureLoader().load('./m203-hoja-ar-a4.png?v=2', (tex) => {
             if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
             sheetMesh.material.map = tex;
             sheetMesh.material.needsUpdate = true;
@@ -830,7 +830,7 @@
         const { MindARThree } = await import('mindar-image-three');
         mindarThree = new MindARThree({
           container: arViewport,
-          imageTargetSrc: './m203-target.mind?v=1',
+          imageTargetSrc: './m203-target.mind?v=2',
           ...AROpt.MINDAR_OPTIMAL_CONFIG,
         });
 
