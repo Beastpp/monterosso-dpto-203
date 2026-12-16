@@ -1,0 +1,1062 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>AR Dpto. 203 Flat · Maqueta 3D sobre Hoja Impresa | Proyecto MONTEROSSO</title>
+  <meta name="description" content="Visualiza en Realidad Aumentada 3D el Departamento Flat 203 (76 m², 3 Dorm., 2 Baños, Entrega Inmediata) del Proyecto MONTEROSSO (Breña) apuntando la cámara de tu celular a la hoja impresa o pruébalo en 3D interactivo." />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <script async src="https://cdn.jsdelivr.net/npm/es-module-shims@1.10.0/dist/es-module-shims.min.js"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+      "mindar-image-three": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      --bg-dark: #141c24;
+      --glass: rgba(24, 34, 46, 0.90);
+      --border: rgba(255, 255, 255, 0.16);
+      --gold: #e2b659;
+      --teal: #14b8a6;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg-dark);
+      color: var(--text);
+      font-family: 'Montserrat', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      overscroll-behavior: none;
+    }
+    #arViewport, #previewViewport {
+      position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden;
+    }
+    #arViewport { z-index: 1; background: #000; isolation: isolate; touch-action: none; }
+    #arViewport video { z-index: 1 !important; pointer-events: none !important; }
+    #arViewport canvas { z-index: 2 !important; pointer-events: none !important; }
+    #previewViewport { z-index: 2; background: #0b1016; }
+    .mindar-ui-overlay { pointer-events: none !important; z-index: 5 !important; }
+    [hidden] { display: none !important; }
+
+    button, a {
+      touch-action: manipulation;
+      -webkit-user-select: none;
+      user-select: none;
+      pointer-events: auto;
+    }
+
+    .hud-top {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: 12px; right: 12px;
+      z-index: 9999;
+      transform: translateZ(0);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      pointer-events: none;
+    }
+    .hud-top > * { pointer-events: auto; }
+    .brand-pill {
+      display: flex; align-items: center; gap: 10px;
+      background: var(--glass);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 7px 13px;
+      min-width: 0;
+    }
+    .brand-pill img { height: 28px; width: auto; flex-shrink: 0; border-radius: 5px; }
+    .brand-copy { min-width: 0; }
+    .brand-copy strong {
+      display: block; font-size: 13px; font-weight: 800; color: #fff;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .brand-copy span {
+      display: block; font-size: 10.5px; color: var(--gold); font-weight: 600;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .hud-top-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .pill-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--glass);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 9px 12px;
+      font-size: 12px; font-weight: 700;
+      cursor: pointer; text-decoration: none;
+      transition: transform 0.12s ease;
+    }
+    .pill-btn:active { transform: scale(0.95); }
+    .pill-btn.is-gold { border-color: rgba(226,182,89,0.55); color: #fde68a; }
+
+    .scan-banner {
+      position: fixed;
+      top: calc(max(12px, env(safe-area-inset-top)) + 64px);
+      left: 50%; transform: translateX(-50%) translateZ(0);
+      z-index: 9990;
+      background: rgba(24, 34, 46, 0.92);
+      border: 1px solid rgba(226, 182, 89, 0.55);
+      border-radius: 999px;
+      padding: 8px 16px;
+      display: flex; align-items: center; gap: 9px;
+      font-size: 12px; font-weight: 600; color: #fef3c7;
+      max-width: calc(100vw - 24px);
+      box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+      pointer-events: none;
+    }
+    .scan-dot {
+      width: 9px; height: 9px; border-radius: 50%; background: var(--teal);
+      box-shadow: 0 0 0 4px rgba(20,184,166,0.28);
+      animation: pulse 1.4s infinite;
+      flex-shrink: 0;
+    }
+    .scan-banner.is-locked .scan-dot { background: var(--gold); animation: none; }
+    @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.5;transform:scale(0.8)} }
+
+    .action-toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(max(12px, env(safe-area-inset-bottom)) + 118px);
+      transform: translateX(-50%) translateZ(0);
+      z-index: 10005;
+      background: rgba(18, 26, 36, 0.94);
+      border: 1px solid rgba(226, 182, 89, 0.65);
+      color: #fef3c7;
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.18s ease;
+      max-width: calc(100vw - 28px);
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .action-toast.is-show { opacity: 1; }
+
+    .scan-frame {
+      position: fixed; left: 50%; top: 50%;
+      width: min(72vw, 310px); height: min(98vw, 430px);
+      transform: translate(-50%, -52%);
+      z-index: 10; pointer-events: none;
+      border-radius: 18px;
+      border: 2px dashed rgba(226, 182, 89, 0.55);
+      box-shadow: 0 0 0 9999px rgba(5, 10, 20, 0.25);
+    }
+
+    .hud-dock {
+      position: fixed;
+      left: 50%; transform: translateX(-50%) translateZ(0);
+      bottom: max(12px, env(safe-area-inset-bottom));
+      z-index: 9999;
+      width: min(640px, calc(100vw - 20px));
+      background: var(--glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 10px;
+      display: flex; flex-direction: column; gap: 8px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      pointer-events: auto;
+    }
+    .mode-row {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    }
+    .mode-btn {
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.14);
+      color: #e2e8f0;
+      border-radius: 11px;
+      padding: 10px 6px;
+      min-height: 40px;
+      font-size: 12px; font-weight: 700;
+      cursor: pointer; text-align: center;
+      transition: transform 0.1s ease, background 0.12s ease;
+    }
+    .mode-btn:active { transform: scale(0.95); }
+    .mode-btn.is-active {
+      background: var(--gold); color: #141c24; border-color: var(--gold);
+      box-shadow: 0 4px 14px rgba(226,182,89,0.35);
+    }
+    .tools-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+    }
+    .tool-btn {
+      flex: 1 1 auto; min-width: 72px; min-height: 38px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.14);
+      color: #cbd5e1;
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 11.5px; font-weight: 700;
+      cursor: pointer; text-align: center;
+      transition: transform 0.1s ease, background 0.12s ease;
+    }
+    .tool-btn:active { transform: scale(0.95); }
+    .tool-btn.is-on {
+      background: rgba(20,184,166,0.22);
+      border-color: var(--teal);
+      color: #99f6e4;
+    }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 10000;
+      transform: translateZ(0);
+      background: rgba(15, 22, 30, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px;
+      overflow-y: auto;
+      pointer-events: auto;
+    }
+    .launch-card {
+      width: min(500px, 100%);
+      background: linear-gradient(165deg, #243342 0%, #16202a 100%);
+      border: 1px solid rgba(226, 182, 89, 0.42);
+      border-radius: 22px;
+      padding: 22px 20px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .launch-brand {
+      display: flex; align-items: center; gap: 12px; margin-bottom: 12px;
+    }
+    .launch-brand img { height: 40px; border-radius: 8px; }
+    .launch-kicker {
+      font-size: 11px; font-weight: 800; letter-spacing: 2px; color: var(--gold);
+      text-transform: uppercase;
+    }
+    .launch-card h1 { font-size: 22px; font-weight: 800; line-height: 1.2; margin-bottom: 8px; }
+    .launch-sub { font-size: 13px; color: #cbd5e1; line-height: 1.48; margin-bottom: 16px; }
+    .launch-cta-stack { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+    .cta-primary {
+      width: 100%; border: none; border-radius: 14px; padding: 15px 16px;
+      background: linear-gradient(135deg, #e2b659 0%, #f59e0b 100%);
+      color: #141c24; font-size: 14.5px; font-weight: 800; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      box-shadow: 0 8px 24px rgba(226,182,89,0.3);
+      transition: transform 0.1s ease, opacity 0.15s ease;
+    }
+    .cta-primary:active { transform: scale(0.97); }
+    .cta-primary:disabled, .cta-secondary:disabled { opacity: 0.65; cursor: wait; }
+    .cta-secondary {
+      width: 100%; border-radius: 13px; padding: 13px 14px;
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.18);
+      color: #fff; font-size: 13.5px; font-weight: 700; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      text-decoration: none;
+      transition: transform 0.1s ease, opacity 0.15s ease;
+    }
+    .cta-secondary:active { transform: scale(0.97); }
+    .launch-err {
+      margin-bottom: 14px; padding: 11px 13px; border-radius: 12px;
+      background: rgba(239,68,68,0.16); border: 1px solid rgba(239,68,68,0.45);
+      color: #fecaca; font-size: 12.5px; line-height: 1.4;
+    }
+    .launch-status {
+      margin-bottom: 14px; padding: 10px 13px; border-radius: 12px;
+      background: rgba(226,182,89,0.14); border: 1px solid rgba(226,182,89,0.45);
+      color: #fde68a; font-size: 12.5px; font-weight: 600; line-height: 1.4;
+    }
+    .launch-foot {
+      border-top: 1px solid rgba(255,255,255,0.1); padding-top: 13px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      font-size: 12px; color: var(--muted);
+    }
+    .launch-foot a { color: #fde68a; font-weight: 700; text-decoration: none; padding: 4px 0; }
+
+    @media (max-width: 480px) {
+      .brand-pill img { height: 22px; }
+      .brand-copy strong { font-size: 12px; }
+      .brand-copy span { font-size: 10px; }
+      .pill-btn { padding: 8px 10px; font-size: 11px; }
+      .mode-btn { font-size: 11px; padding: 9px 4px; }
+      .tool-btn { font-size: 11px; padding: 8px 6px; min-width: 60px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="arViewport" hidden></div>
+  <div id="previewViewport"></div>
+
+  <header class="hud-top" id="hudTop">
+    <div class="brand-pill">
+      <img src="logo-decal-monterosso.png" alt="DECAL Monterosso" />
+      <div class="brand-copy">
+        <strong>Dpto. 203 Flat · AR</strong>
+        <span id="hudSubLabel">76 m² · 3 Dorm · 2 Baños · Breña</span>
+      </div>
+    </div>
+    <div class="hud-top-actions">
+      <a href="m203-hoja-ar-a4.pdf?v=1" target="_blank" rel="noopener" class="pill-btn is-gold" title="Descargar o imprimir hoja A4">
+        <span>Hoja A4 PDF</span>
+      </a>
+    </div>
+  </header>
+
+  <div class="scan-banner" id="scanBanner" hidden>
+    <span class="scan-dot"></span>
+    <span id="scanBannerText">Apunta la cámara a toda la hoja A4 impresa de Monterosso 203...</span>
+  </div>
+  <div class="scan-frame" id="scanFrame" hidden></div>
+  <div class="action-toast" id="actionToast" role="status" aria-live="polite"></div>
+
+  <nav class="hud-dock" id="hudDock" aria-label="Controles de maqueta Monterosso Dpto. 203">
+    <div class="mode-row">
+      <button type="button" class="mode-btn is-active" data-ar-mode="full">Completo 3D</button>
+      <button type="button" class="mode-btn" data-ar-mode="low">Corte Bajo</button>
+      <button type="button" class="mode-btn" data-ar-mode="walls">Solo Muros</button>
+    </div>
+    <div class="tools-row">
+      <button type="button" class="tool-btn is-on" id="btnToggleLabels">Cotas: ON</button>
+      <button type="button" class="tool-btn" id="btnToggleRoof">Techo: OFF</button>
+      <button type="button" class="tool-btn" id="btnFirstPerson" hidden>1ª Persona</button>
+      <button type="button" class="tool-btn" id="btnToggleFreeze" hidden>Fijar</button>
+      <button type="button" class="tool-btn" id="btnSwitchMode">Cámara AR</button>
+    </div>
+  </nav>
+
+  <!-- Modal Inicial -->
+  <div class="modal-backdrop" id="launchModal">
+    <div class="launch-card">
+      <div class="launch-brand">
+        <img src="logo-decal-monterosso.png" alt="DECAL Monterosso" />
+        <div class="launch-kicker">PROYECTO MONTEROSSO · REALIDAD AUMENTADA DPTO. 203</div>
+      </div>
+      <h1>Maqueta 3D sobre Hoja Impresa</h1>
+      <p class="launch-sub">Apunta tu celular a la <strong>Hoja A4 del Dpto. 203</strong> (impresa en papel mate, 1 sola página A4) y el departamento de <strong>3 dormitorios (76 m², Entrega Inmediata en Breña)</strong> se levantará en 3D exacto sobre el plano.</p>
+      <div class="launch-status" id="launchStatus" hidden></div>
+      <div class="launch-err" id="launchError" hidden></div>
+      <div class="launch-cta-stack">
+        <button type="button" class="cta-primary" id="btnStartWebXR" style="background:linear-gradient(135deg,#14b8a6 0%,#0f766e 100%);color:#fff;box-shadow:0 8px 24px rgba(20,184,166,0.35);">
+          <span>AR Ultra Estable 6-DOF (Mesa / Hoja · Sin Temblor)</span>
+        </button>
+        <button type="button" class="cta-primary" id="btnStartCameraAR">
+          <span>Activar Cámara AR (Hoja Impresa)</span>
+        </button>
+        <button type="button" class="cta-secondary" id="btnStartPreview3D">
+          <span>Probar Maqueta 3D (Sin Cámara)</span>
+        </button>
+      </div>
+      <div class="launch-foot">
+        <a href="m203-hoja-ar-a4.pdf?v=1" download="monterosso-203-hoja-ar-a4.pdf">Descargar Hoja A4 (PDF)</a>
+        <a href="m203-hoja-ar-a4.png?v=1" download="monterosso-203-hoja-ar-a4.png">Imagen A4 (PNG)</a>
+        <span>Jr. Pedro Ruiz Gallo 280, Breña</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Enlace táctil inmediato -->
+  <script>
+    (function () {
+      var launchStatus = document.getElementById('launchStatus');
+      var launchError = document.getElementById('launchError');
+      var actionToast = document.getElementById('actionToast');
+      var toastTimer = null;
+
+      function showToast(msg) {
+        if (!actionToast) return;
+        actionToast.textContent = msg;
+        actionToast.classList.add('is-show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          actionToast.classList.remove('is-show');
+        }, 2000);
+      }
+
+      function showStatus(msg) {
+        if (!launchStatus) return;
+        if (!msg) { launchStatus.hidden = true; launchStatus.textContent = ''; return; }
+        launchStatus.hidden = false;
+        launchStatus.textContent = msg;
+      }
+
+      function showError(msg) {
+        if (!launchError) return;
+        if (!msg) { launchError.hidden = true; launchError.textContent = ''; return; }
+        launchError.hidden = false;
+        launchError.textContent = msg;
+      }
+
+      ['hudTop', 'hudDock', 'launchModal'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('touchstart', function (e) { e.stopPropagation(); }, { passive: true });
+        el.addEventListener('pointerdown', function (e) { e.stopPropagation(); }, { passive: true });
+      });
+
+      function bindTap(el, handler) {
+        if (!el) return;
+        var lastTouchTs = 0;
+        var touchMoved = false;
+        el.addEventListener('touchstart', function () { touchMoved = false; }, { passive: true });
+        el.addEventListener('touchmove', function () { touchMoved = true; }, { passive: true });
+        el.addEventListener('touchend', function (e) {
+          if (touchMoved) return;
+          lastTouchTs = Date.now();
+          e.preventDefault();
+          e.stopPropagation();
+          handler(e);
+        }, { passive: false });
+        el.addEventListener('click', function (e) {
+          if (Date.now() - lastTouchTs < 450) { e.preventDefault(); return; }
+          e.stopPropagation();
+          handler(e);
+        });
+      }
+
+      window.__M203_UI__ = {
+        showToast: showToast,
+        showStatus: showStatus,
+        showError: showError,
+        bindTap: bindTap,
+        pendingAction: null,
+        ready: false,
+        handlers: {}
+      };
+
+      function dispatch(name, arg) {
+        var ui = window.__M203_UI__;
+        if (ui.ready && typeof ui.handlers[name] === 'function') {
+          ui.handlers[name](arg);
+        } else {
+          ui.pendingAction = { name: name, arg: arg };
+          showStatus('Cargando motor 3D/AR, un segundo...');
+          showToast('Cargando motor 3D...');
+        }
+      }
+
+      bindTap(document.getElementById('btnStartWebXR'), function () { dispatch('startWebXR'); });
+      bindTap(document.getElementById('btnStartCameraAR'), function () { dispatch('startCameraAR'); });
+      bindTap(document.getElementById('btnStartPreview3D'), function () { dispatch('startPreview3D'); });
+      bindTap(document.getElementById('btnToggleLabels'), function () { dispatch('toggleLabels'); });
+      bindTap(document.getElementById('btnToggleRoof'), function () { dispatch('toggleRoof'); });
+      bindTap(document.getElementById('btnFirstPerson'), function () { dispatch('toggleFirstPerson'); });
+      bindTap(document.getElementById('btnToggleFreeze'), function () { dispatch('toggleFreeze'); });
+      bindTap(document.getElementById('btnSwitchMode'), function () { dispatch('switchMode'); });
+
+      document.querySelectorAll('[data-ar-mode]').forEach(function (btn) {
+        bindTap(btn, function () { dispatch('setMode', btn.getAttribute('data-ar-mode')); });
+      });
+
+      setTimeout(function () {
+        if (!window.__M203_UI__.ready) {
+          showError('El visor tardó en cargar en este navegador. Ábrelo directamente en Chrome o Safari (toca ⋮ → "Abrir en el navegador") o verifica tu conexión.');
+        }
+      }, 10000);
+    })();
+  </script>
+
+  <script type="module">
+    const UI = window.__M203_UI__;
+    const params = new URLSearchParams(window.location.search);
+    const IS_PREVIEW_PARAM = params.get('preview') === '1';
+
+    let THREE = null;
+    let OrbitControls = null;
+    let RoomEnvironment = null;
+    let createM203Model = null;
+
+    let cfg = {
+      a4WidthPx: 1654,
+      a4HeightPx: 2339,
+      a4Aspect: 2339 / 1654,
+      n1CenterX: 0,
+      n1CenterY: 0.06,
+      metersToArScale: 0.0669,
+    };
+
+    const arViewport = document.getElementById('arViewport');
+    const previewViewport = document.getElementById('previewViewport');
+    const launchModal = document.getElementById('launchModal');
+    const scanBanner = document.getElementById('scanBanner');
+    const scanBannerText = document.getElementById('scanBannerText');
+    const scanFrame = document.getElementById('scanFrame');
+    const btnStartCameraAR = document.getElementById('btnStartCameraAR');
+    const btnStartPreview3D = document.getElementById('btnStartPreview3D');
+    const btnToggleLabels = document.getElementById('btnToggleLabels');
+    const btnToggleRoof = document.getElementById('btnToggleRoof');
+    const btnFirstPerson = document.getElementById('btnFirstPerson');
+    const btnToggleFreeze = document.getElementById('btnToggleFreeze');
+    const btnSwitchMode = document.getElementById('btnSwitchMode');
+    const hudSubLabel = document.getElementById('hudSubLabel');
+
+    let activeBackend = 'none';
+    let currentMode = 'full';
+    let labelsVisible = true;
+    let roofVisible = false;
+    let frozen = false;
+    let targetFoundOnce = false;
+    let isStartingAR = false;
+    let arDragBound = false;
+
+    let pRenderer = null, pScene = null, pCamera = null, pControls = null, pModel = null, pSheetMesh = null, pRaf = 0, fpCtrl = null;
+    let mindarThree = null, arModel = null, arHolder = null, arAnchor = null, arFrozenGroup = null;
+    let AROpt = null, arGestures = null, lastBatchStats = null;
+    let xrHandle = null;
+
+    const MODE_NAMES = { full: 'Completo 3D', low: 'Corte Bajo', walls: 'Solo Muros' };
+
+    async function ensureCoreLoaded() {
+      if (THREE && OrbitControls && createM203Model) return;
+      try { THREE = await import('three'); }
+      catch (_) { THREE = await import('https://unpkg.com/three@0.160.0/build/three.module.js'); }
+      try { OrbitControls = (await import('three/addons/controls/OrbitControls.js')).OrbitControls; }
+      catch (_) { OrbitControls = (await import('https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js')).OrbitControls; }
+      if (!RoomEnvironment) {
+        try { RoomEnvironment = (await import('three/addons/environments/RoomEnvironment.js')).RoomEnvironment; }
+        catch (_) { try { RoomEnvironment = (await import('https://unpkg.com/three@0.160.0/examples/jsm/environments/RoomEnvironment.js')).RoomEnvironment; } catch (_) {} }
+      }
+      const mod = await import('./m203-ar-model.js?v=1');
+      createM203Model = mod.createM203Model;
+      if (!AROpt) AROpt = await import('./ar-optimizer.js?v=1');
+
+      try {
+        const r = await fetch('./m203-ar-config.json?v=1');
+        if (r.ok) cfg = await r.json();
+      } catch (_) {}
+      AROpt.preloadARAssets('./m203-target.mind?v=1');
+    }
+
+    function applyModelState(m) {
+      if (!m) return;
+      m.setMode(currentMode);
+      m.setLabelsVisible(labelsVisible);
+      m.setRoofVisible(roofVisible);
+    }
+
+    function refreshButtons() {
+      document.querySelectorAll('[data-ar-mode]').forEach((b) => {
+        b.classList.toggle('is-active', b.getAttribute('data-ar-mode') === currentMode);
+      });
+      btnToggleLabels.textContent = labelsVisible ? 'Cotas: ON' : 'Cotas: OFF';
+      btnToggleLabels.classList.toggle('is-on', labelsVisible);
+      btnToggleRoof.textContent = roofVisible ? 'Techo: ON' : 'Techo: OFF';
+      btnToggleRoof.classList.toggle('is-on', roofVisible);
+      btnToggleFreeze.textContent = activeBackend === 'webxr' ? 'Reubicar' : (frozen ? 'Seguir hoja' : 'Fijar');
+      btnToggleFreeze.classList.toggle('is-on', frozen);
+      btnSwitchMode.textContent = (activeBackend === 'mindar' || activeBackend === 'webxr') ? 'Modo 3D' : 'Cámara AR';
+      btnFirstPerson.hidden = (activeBackend !== 'preview');
+      if (fpCtrl && activeBackend !== 'preview' && fpCtrl.isActive()) fpCtrl.exit();
+      btnToggleFreeze.hidden = (activeBackend !== 'mindar' && activeBackend !== 'webxr');
+      hudSubLabel.textContent = activeBackend === 'mindar'
+        ? 'Cámara WebAR · Hoja Impresa A4'
+        : '76 m² · 3 Dorm · 2 Baños · Breña';
+    }
+
+    function stopPreview() {
+      if (fpCtrl && fpCtrl.isActive()) fpCtrl.exit();
+      if (pRaf) cancelAnimationFrame(pRaf);
+      pRaf = 0;
+      if (pRenderer) {
+        pRenderer.dispose();
+        pRenderer.domElement.remove();
+        pRenderer = null;
+      }
+      previewViewport.hidden = true;
+    }
+
+    async function stopMindAR() {
+      if (mindarThree) {
+        try { await mindarThree.stop(); } catch (_) {}
+        arViewport.innerHTML = '';
+        mindarThree = null;
+      }
+      arViewport.hidden = true;
+      scanBanner.hidden = true;
+      scanFrame.hidden = true;
+      frozen = false;
+      targetFoundOnce = false;
+    }
+
+    function addStudioLights(scene) {
+      const hemi = new THREE.HemisphereLight(0xfff6e8, 0x475569, 0.85);
+      scene.add(hemi);
+      const key = new THREE.DirectionalLight(0xfff0d8, 0.95);
+      key.position.set(8, 16, 10);
+      scene.add(key);
+      const fill = new THREE.DirectionalLight(0xdbeafe, 0.34);
+      fill.position.set(-10, 9, -8);
+      scene.add(fill);
+    }
+
+    function applyPhotorealEnvAndAO(renderer, scene, model) {
+      if (RoomEnvironment && renderer && scene && !scene.environment) {
+        try {
+          const pmrem = new THREE.PMREMGenerator(renderer);
+          scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+          pmrem.dispose();
+        } catch (_) {}
+      }
+      if (model && model.root) {
+        model.root.traverse((o) => {
+          if (o.isMesh && o.material && !o.material.transparent && !o.material.isMeshBasicMaterial) {
+            o.material.envMapIntensity = 0.62;
+            o.material.needsUpdate = true;
+          }
+        });
+      }
+    }
+
+    async function startPreviewMode() {
+      UI.showError('');
+      UI.showStatus('Cargando maqueta 3D...');
+      btnStartPreview3D.disabled = true;
+      try {
+        await ensureCoreLoaded();
+        await stopWebXR(); await stopMindAR();
+        launchModal.hidden = true;
+        UI.showStatus('');
+        previewViewport.hidden = false;
+        activeBackend = 'preview';
+        refreshButtons();
+
+        if (!pRenderer) {
+          pScene = new THREE.Scene();
+          addStudioLights(pScene);
+
+          const w = previewViewport.clientWidth || window.innerWidth;
+          const h = previewViewport.clientHeight || window.innerHeight;
+          pCamera = new THREE.PerspectiveCamera(42, w / h, 0.2, 85);
+          pCamera.position.set(0.5, 13.5, 13.0);
+
+          pRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+          AROpt.tuneRendererForMobile(THREE, pRenderer, false);
+          pRenderer.toneMappingExposure = 0.94;
+          pRenderer.setSize(w, h);
+          previewViewport.appendChild(pRenderer.domElement);
+
+          pControls = new OrbitControls(pCamera, pRenderer.domElement);
+          pControls.enableDamping = true;
+          pControls.dampingFactor = 0.08;
+          pControls.target.set(0, 0.8, 0);
+          pControls.minDistance = 2.2;
+          pControls.maxDistance = 36;
+          pControls.maxPolarAngle = Math.PI * 0.48;
+
+          pModel = createM203Model(THREE);
+          lastBatchStats = AROpt.optimizeARModel(THREE, pModel);
+          pScene.add(pModel.root);
+
+          const sheetW_m = 1.0 / cfg.metersToArScale;
+          const sheetH_m = cfg.a4Aspect / cfg.metersToArScale;
+          const sheetMesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(sheetW_m, sheetH_m),
+            new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.92, metalness: 0.0 })
+          );
+          pSheetMesh = sheetMesh;
+          sheetMesh.rotation.x = -Math.PI / 2;
+          sheetMesh.position.set(
+            -cfg.n1CenterX / cfg.metersToArScale,
+            -0.146,
+            cfg.n1CenterY / cfg.metersToArScale
+          );
+          pScene.add(sheetMesh);
+
+          AROpt.enableCinematicShowroom({
+            THREE,
+            RoomEnvironment,
+            renderer: pRenderer,
+            scene: pScene,
+            model: pModel,
+            sheetMesh,
+            aoMaps: [],
+            solarConfig: { windowSun: false, castShadow: false },
+          });
+
+          new THREE.TextureLoader().load('./m203-hoja-ar-a4.png?v=1', (tex) => {
+            if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+            sheetMesh.material.map = tex;
+            sheetMesh.material.needsUpdate = true;
+          });
+
+          const clk = new THREE.Clock();
+          fpCtrl = AROpt.createFirstPersonController(THREE, pCamera, pControls, pRenderer.domElement, {
+            startPos: [1.55, 1.62, 2.30],
+            lookTarget: [4.20, 1.30, 1.35],
+            model: pModel,
+            scene: pScene,
+            ceilingConfig: {
+              wallH: 2.48,
+              ledsN1: [
+                { x: -5.20, z: -1.60, temp: 'warm' },
+                { x: -5.20, z:  0.70, temp: 'warm' },
+                { x: -2.80, z: -0.60, temp: 'neutral' },
+                { x: -3.20, z:  2.35, temp: 'neutral' },
+                { x: -2.20, z: -2.00, temp: 'neutral' },
+                { x:  0.40, z: -2.05, temp: 'neutral' },
+                { x: -1.10, z:  0.85, temp: 'neutral' },
+                { x:  0.80, z:  0.85, temp: 'neutral' },
+                { x:  1.60, z:  1.50, temp: 'warm' },
+                { x:  4.30, z:  1.40, temp: 'warm' },
+                { x:  4.10, z: -1.55, temp: 'warm' },
+              ],
+            },
+            onToast: (t) => UI.showToast(t),
+          });
+          window.__fpCtrl = fpCtrl;
+          fpCtrl.attachButton(btnFirstPerson);
+
+          const tick = () => {
+            pRaf = requestAnimationFrame(tick);
+            const dt = Math.min(0.05, clk.getDelta());
+            pModel.updateAnimation(dt);
+            if (!fpCtrl || !fpCtrl.update(dt)) pControls.update();
+            pRenderer.render(pScene, pCamera);
+          };
+          tick();
+        }
+        applyModelState(pModel);
+        if (pModel && typeof pModel.playRiseAnimation === 'function') pModel.playRiseAnimation();
+        UI.showToast('Maqueta 3D Monterosso Dpto. 203 lista · Arrastra para rotar');
+      } catch (err) {
+        UI.showStatus('');
+        UI.showError('Error al iniciar visor 3D: ' + (err?.message || String(err)));
+        launchModal.hidden = false;
+      } finally {
+        btnStartPreview3D.disabled = false;
+      }
+    }
+
+    async function stopWebXR() {
+      if (xrHandle) {
+        const h = xrHandle;
+        xrHandle = null;
+        try { await h.stop(); } catch (_) {}
+      }
+    }
+
+    async function startWebXRMode() {
+      if (isStartingAR) return;
+      isStartingAR = true;
+      UI.showError('');
+      UI.showStatus('Iniciando AR Ultra Estable 6-DOF (ARCore)...');
+      const btnXR = document.getElementById('btnStartWebXR');
+      if (btnXR) btnXR.disabled = true;
+      try {
+        await ensureCoreLoaded();
+        const supported = await AROpt.isWebXRARSupported();
+        if (!supported) {
+          isStartingAR = false;
+          if (btnXR) btnXR.disabled = false;
+          UI.showToast('ARCore 6-DOF no disponible aquí · Abriendo AR Hoja Impresa...');
+          return startMindARMode();
+        }
+        stopPreview();
+        await stopMindAR();
+        await stopWebXR();
+        activeBackend = 'webxr';
+        frozen = false;
+        launchModal.hidden = true;
+        UI.showStatus('');
+        scanBanner.hidden = false;
+        scanBanner.classList.remove('is-locked');
+        scanFrame.hidden = true;
+
+        xrHandle = await AROpt.startWebXRTabletopAR({
+          THREE,
+          container: arViewport,
+          createModelFn: createM203Model,
+          addLightsFn: addStudioLights,
+          applyStateFn: applyModelState,
+          unitName: 'Monterosso Dpto. 203',
+          onBanner: (txt, locked) => {
+            scanBanner.hidden = false;
+            scanBanner.classList.toggle('is-locked', Boolean(locked));
+            scanBannerText.textContent = txt;
+          },
+          onToast: (t) => UI.showToast(t),
+          onEnd: () => {
+            xrHandle = null;
+            if (activeBackend === 'webxr') {
+              activeBackend = 'none';
+              scanBanner.hidden = true;
+              launchModal.hidden = false;
+              refreshButtons();
+            }
+          },
+        });
+        arModel = xrHandle.model;
+        refreshButtons();
+      } catch (err) {
+        await stopWebXR();
+        UI.showStatus('');
+        UI.showToast('Usando AR Hoja Impresa...');
+        isStartingAR = false;
+        if (btnXR) btnXR.disabled = false;
+        return startMindARMode();
+      } finally {
+        isStartingAR = false;
+        if (btnXR) btnXR.disabled = false;
+      }
+    }
+
+    async function startMindARMode() {
+      if (isStartingAR) return;
+      isStartingAR = true;
+      UI.showError('');
+      UI.showStatus('Cargando visor AR y solicitando permiso de cámara...');
+      btnStartCameraAR.disabled = true;
+      btnStartCameraAR.querySelector('span').textContent = 'Iniciando Cámara AR...';
+      UI.showToast('Iniciando Cámara AR...');
+
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('Este navegador interno del lector QR no permite usar la cámara. Abre el enlace en Chrome o Safari.');
+        }
+
+        await ensureCoreLoaded(); stopPreview(); await stopWebXR();
+        arViewport.hidden = false;
+        activeBackend = 'mindar';
+        frozen = false;
+        targetFoundOnce = false;
+        refreshButtons();
+
+        const { MindARThree } = await import('mindar-image-three');
+        mindarThree = new MindARThree({
+          container: arViewport,
+          imageTargetSrc: './m203-target.mind?v=1',
+          ...AROpt.MINDAR_OPTIMAL_CONFIG,
+        });
+
+        const { renderer, scene, camera } = mindarThree;
+        AROpt.tuneRendererForMobile(THREE, renderer, true);
+        renderer.toneMappingExposure = 0.94;
+        addStudioLights(scene);
+
+        arFrozenGroup = new THREE.Group();
+        arFrozenGroup.visible = false;
+        scene.add(arFrozenGroup);
+
+        arAnchor = mindarThree.addAnchor(0);
+        arHolder = new THREE.Group();
+        arHolder.position.set(cfg.n1CenterX, cfg.n1CenterY, 0);
+        arHolder.scale.setScalar(cfg.metersToArScale);
+        arHolder.rotation.set(Math.PI / 2, 0, 0);
+
+        arModel = createM203Model(THREE);
+        lastBatchStats = AROpt.optimizeARModel(THREE, arModel);
+        applyPhotorealEnvAndAO(renderer, scene, arModel);
+        arModel.root.position.y = 0.145;
+        arHolder.add(arModel.root);
+        arFrozenGroup.add(arHolder);
+
+        applyModelState(arModel);
+
+        const poseTracker = AROpt.createAdaptivePoseTracker(THREE);
+        let isTrackingLive = false;
+        let hasPlayedRise = false;
+        let lastSeenMs = 0;
+        const GRACE_HOLD_MS = 450;
+
+        scanBanner.hidden = false;
+        scanBanner.classList.remove('is-locked');
+        scanBannerText.textContent = 'Apunta la cámara a toda la hoja A4 impresa de Monterosso 203...';
+        scanFrame.hidden = false;
+
+        arAnchor.onTargetFound = () => {
+          const now = performance.now();
+          if (now - lastSeenMs > 220) poseTracker.reset();
+          targetFoundOnce = true;
+          isTrackingLive = true;
+          lastSeenMs = now;
+          arFrozenGroup.visible = true;
+          if (!hasPlayedRise && arModel && typeof arModel.playRiseAnimation === 'function') {
+            hasPlayedRise = true;
+            arModel.playRiseAnimation();
+          }
+          if (!frozen) {
+            if (arGestures) arGestures.reset();
+            scanBanner.classList.add('is-locked');
+            scanBannerText.textContent = 'Hoja 203 sincronizada 1:1 · Toca Fijar para rotar/zoom';
+            scanFrame.hidden = true;
+          }
+        };
+        arAnchor.onTargetLost = () => {
+          isTrackingLive = false;
+          if (!frozen) {
+            scanBanner.classList.remove('is-locked');
+            scanBannerText.textContent = 'Encuadra toda la hoja A4 para seguir...';
+          }
+        };
+
+        if (!arDragBound) {
+          arDragBound = true;
+          arGestures = AROpt.bindARInspectGestures(arViewport, () => ({ frozen, arModel, arHolder }));
+        }
+
+        await mindarThree.start();
+        launchModal.hidden = true;
+        UI.showStatus('');
+        UI.showToast('Cámara AR activa · Apunta a la hoja A4');
+
+        const clk = new THREE.Clock();
+        renderer.setAnimationLoop(() => {
+          const dt = Math.min(0.05, clk.getDelta());
+          if (!frozen && arAnchor && arFrozenGroup) {
+            if (isTrackingLive && arAnchor.group.visible) {
+              if (poseTracker.update(arAnchor.group, arFrozenGroup, dt)) {
+                arFrozenGroup.visible = true;
+                lastSeenMs = performance.now();
+              }
+            } else if (poseTracker.isSynced() && (performance.now() - lastSeenMs) > GRACE_HOLD_MS) {
+              arFrozenGroup.visible = false;
+              poseTracker.reset();
+              scanFrame.hidden = false;
+              scanBannerText.textContent = 'Encuadra nuevamente toda la hoja A4 impresa...';
+            }
+          }
+          if (arModel) arModel.updateAnimation(dt);
+          renderer.render(scene, camera);
+        });
+      } catch (err) {
+        await stopMindAR();
+        launchModal.hidden = false;
+        UI.showStatus('');
+        UI.showError(
+          'No se pudo iniciar la cámara AR (' +
+          (err?.message || 'permiso denegado o navegador sin acceso a cámara') +
+          '). Abre este enlace en Chrome/Safari o toca "Probar Maqueta 3D (Sin Cámara)".'
+        );
+        refreshButtons();
+      } finally {
+        isStartingAR = false;
+        btnStartCameraAR.disabled = false;
+        btnStartCameraAR.querySelector('span').textContent = 'Activar Cámara AR (Hoja Impresa)';
+      }
+    }
+
+    UI.handlers = {
+      startWebXR: () => startWebXRMode(),
+      startCameraAR: () => startMindARMode(),
+      startPreview3D: () => startPreviewMode(),
+      setMode: (nextMode) => {
+        if (!nextMode) return;
+        currentMode = nextMode;
+        applyModelState((activeBackend === 'mindar' || activeBackend === 'webxr') ? arModel : pModel);
+        refreshButtons();
+        UI.showToast('Vista: ' + (MODE_NAMES[nextMode] || nextMode));
+      },
+      toggleLabels: () => {
+        labelsVisible = !labelsVisible;
+        applyModelState((activeBackend === 'mindar' || activeBackend === 'webxr') ? arModel : pModel);
+        refreshButtons();
+        UI.showToast(labelsVisible ? 'Cotas activadas' : 'Cotas ocultas');
+      },
+      toggleRoof: () => {
+        roofVisible = !roofVisible;
+        applyModelState((activeBackend === 'mindar' || activeBackend === 'webxr') ? arModel : pModel);
+        refreshButtons();
+        UI.showToast(roofVisible ? 'Techo visible' : 'Techo oculto');
+      },
+      toggleFirstPerson: () => {
+        if (activeBackend !== 'preview' || !fpCtrl) return;
+        fpCtrl.toggle();
+      },
+      toggleFreeze: () => {
+        if (activeBackend === 'webxr' && xrHandle) { xrHandle.relocate(); return; }
+        if (activeBackend !== 'mindar' || !arHolder || !arAnchor) return;
+        if (!frozen && !targetFoundOnce) {
+          UI.showToast('Primero apunta a la hoja A4 para fijar la maqueta');
+          return;
+        }
+        frozen = !frozen;
+        if (frozen) {
+          arFrozenGroup.visible = true;
+          scanBanner.hidden = false;
+          scanBanner.classList.add('is-locked');
+          scanBannerText.textContent = 'Maqueta fija · 1 dedo rota/inclina · 2 dedos zoom';
+          scanFrame.hidden = true;
+          UI.showToast('Fija: 1 dedo rota · 2 dedos zoom');
+        } else {
+          arHolder.position.set(cfg.n1CenterX, cfg.n1CenterY, 0);
+          arHolder.scale.setScalar(cfg.metersToArScale);
+          if (arGestures) arGestures.reset();
+          else {
+            arHolder.rotation.set(Math.PI / 2, 0, 0);
+            if (arModel) arModel.root.rotation.y = 0;
+          }
+          scanBannerText.textContent = 'Siguiendo la hoja impresa Monterosso 203...';
+          UI.showToast('Siguiendo hoja impresa');
+        }
+        refreshButtons();
+      },
+      switchMode: () => {
+        if (activeBackend === 'mindar' || activeBackend === 'webxr') startPreviewMode();
+        else startMindARMode();
+      },
+    };
+
+    window.addEventListener('resize', () => {
+      if (pRenderer && pCamera) {
+        const w = previewViewport.clientWidth || window.innerWidth;
+        const h = previewViewport.clientHeight || window.innerHeight;
+        pCamera.aspect = w / h;
+        pCamera.updateProjectionMatrix();
+        pRenderer.setSize(w, h);
+      }
+    });
+
+    window.__M203_AR_DEBUG__ = {
+      setView(opts = {}) {
+        if (opts.mode) currentMode = opts.mode;
+        if (typeof opts.labels === 'boolean') labelsVisible = opts.labels;
+        if (typeof opts.roof === 'boolean') roofVisible = opts.roof;
+        if (typeof opts.sheet === 'boolean' && pSheetMesh) pSheetMesh.visible = opts.sheet;
+        refreshButtons();
+        if (pModel) {
+          applyModelState(pModel);
+          for (let i = 0; i < 60; i++) pModel.updateAnimation(0.05);
+        }
+        if (pCamera && pControls && opts.cam && opts.target) {
+          pCamera.position.set(opts.cam[0], opts.cam[1], opts.cam[2]);
+          pControls.target.set(opts.target[0], opts.target[1], opts.target[2]);
+          pControls.update();
+          pRenderer.render(pScene, pCamera);
+        }
+      },
+      getState: () => ({
+        backend: activeBackend,
+        mode: currentMode,
+        labelsVisible,
+        roofVisible,
+        frozen,
+        ready: UI.ready,
+        batchStats: lastBatchStats,
+        drawCalls: pRenderer ? pRenderer.info.render.calls : 0,
+        firstPerson: fpCtrl ? fpCtrl.isActive() : false,
+        camPos: pCamera ? [pCamera.position.x, pCamera.position.y, pCamera.position.z] : null,
+      }),
+    };
+
+    UI.ready = true;
+    UI.showStatus('');
+    refreshButtons();
+
+    if (UI.pendingAction) {
+      const act = UI.pendingAction;
+      UI.pendingAction = null;
+      if (typeof UI.handlers[act.name] === 'function') UI.handlers[act.name](act.arg);
+    } else if (IS_PREVIEW_PARAM) {
+      startPreviewMode();
+    } else {
+      ensureCoreLoaded().catch(() => {});
+    }
+  </script>
+</body>
+</html>
