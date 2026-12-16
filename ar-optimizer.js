@@ -933,6 +933,9 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
   const maxY = typeof opts.maxY === 'number' ? opts.maxY : 6.80;
   const moveSpeed = typeof opts.moveSpeed === 'number' ? opts.moveSpeed : 2.7;
   const vertSpeed = typeof opts.vertSpeed === 'number' ? opts.vertSpeed : 1.75;
+  const defaultFov = typeof opts.defaultFov === 'number' ? opts.defaultFov : 58;
+  const minFov = typeof opts.minFov === 'number' ? opts.minFov : 22;
+  const maxFov = typeof opts.maxFov === 'number' ? opts.maxFov : 82;
   const onToggle = typeof opts.onToggle === 'function' ? opts.onToggle : null;
   const onToast = typeof opts.onToast === 'function' ? opts.onToast : null;
   const modelRef = opts.model || null;
@@ -1057,6 +1060,11 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
   let btnEl = null;
   let hintEl = null;
   let heightEl = null;
+  let zoomEl = null;
+
+  function syncZoomReadout() {
+    if (zoomEl) zoomEl.textContent = `Zoom: ${(defaultFov / camera.fov).toFixed(1)}×`;
+  }
 
   function ensureHintPill() {
     if (hintEl || typeof document === 'undefined') return hintEl;
@@ -1091,15 +1099,17 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
       ].join(';');
       existing.innerHTML =
         '<span style="color:#fde68a;">🚶 1ª Persona</span>' +
-        '<span style="color:#cbd5e1;font-weight:600;">W S A D recorrer · Arrastrar mirar</span>' +
+        '<span style="color:#cbd5e1;font-weight:600;">W S A D recorrer · Arrastrar mirar · Scroll zoom</span>' +
         '<button type="button" id="fpBtnQ" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#fff;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">Q ↑ Subir</button>' +
         '<button type="button" id="fpBtnE" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#fff;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">E ↓ Bajar</button>' +
         '<span id="fpHeightReadout" style="color:#5eead4;font-variant-numeric:tabular-nums;">Alt: 1.62 m</span>' +
+        '<span id="fpZoomReadout" style="color:#93c5fd;font-variant-numeric:tabular-nums;">Zoom: 1.0×</span>' +
         '<button type="button" id="fpBtnExit" style="border:1px solid rgba(248,113,113,0.45);background:rgba(239,68,68,0.18);color:#fecaca;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">Salir (ESC)</button>';
       document.body.appendChild(existing);
     }
     hintEl = existing;
     heightEl = existing.querySelector('#fpHeightReadout');
+    zoomEl = existing.querySelector('#fpZoomReadout');
     const bQ = existing.querySelector('#fpBtnQ');
     const bE = existing.querySelector('#fpBtnE');
     const bExit = existing.querySelector('#fpBtnExit');
@@ -1171,9 +1181,28 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
     if (dragPtr === e.pointerId) dragPtr = null;
   };
 
+  function applyFov(nextFov) {
+    camera.fov = Math.max(minFov, Math.min(maxFov, nextFov));
+    camera.updateProjectionMatrix();
+    syncZoomReadout();
+  }
+
+  const onWheel = (e) => {
+    if (!active) return;
+    if (e.target && e.target.closest && e.target.closest('button, a, .hud-dock, .hud-top, #fpWalkHint')) return;
+    const rawDelta = e.deltaMode === 1 ? e.deltaY * 24 : e.deltaY;
+    if (!rawDelta) return;
+    e.preventDefault();
+    const step = Math.sign(rawDelta) * Math.min(7, Math.max(1.5, Math.abs(rawDelta) * 0.04));
+    applyFov(camera.fov + step);
+  };
+
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
-  if (domElement) domElement.addEventListener('pointerdown', onPtrDown);
+  if (domElement) {
+    domElement.addEventListener('pointerdown', onPtrDown);
+    domElement.addEventListener('wheel', onWheel, { passive: false });
+  }
   window.addEventListener('pointermove', onPtrMove);
   window.addEventListener('pointerup', onPtrUp);
   window.addEventListener('pointercancel', onPtrUp);
@@ -1199,7 +1228,7 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
     controls.enabled = false;
     camera.position.set(startPos[0], startPos[1], startPos[2]);
     camera.near = 0.05;
-    camera.fov = 58;
+    camera.fov = defaultFov;
     camera.updateProjectionMatrix();
 
     const dx = lookTarget[0] - startPos[0];
@@ -1249,8 +1278,9 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
     }
 
     syncUI();
+    syncZoomReadout();
     onToggle?.(true);
-    onToast?.('Vista 1ª Persona · Techo y LEDs activos · WASD mover · Q↑ / E↓ altura');
+    onToast?.('Vista 1ª Persona · Techo y LEDs activos · WASD mover · Q↑ / E↓ altura · Scroll zoom');
   }
 
   function exit() {
@@ -1318,6 +1348,10 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
     getLook() {
       return { yaw, pitch };
     },
+    getFov: () => camera.fov,
+    setFov: (fov) => {
+      if (active && typeof fov === 'number') applyFov(fov);
+    },
     update(dt = 0.016) {
       if (!active) return false;
       const fwd = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
@@ -1348,7 +1382,10 @@ export function createFirstPersonController(THREE, camera, controls, domElement,
     dispose() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      if (domElement) domElement.removeEventListener('pointerdown', onPtrDown);
+      if (domElement) {
+        domElement.removeEventListener('pointerdown', onPtrDown);
+        domElement.removeEventListener('wheel', onWheel);
+      }
       window.removeEventListener('pointermove', onPtrMove);
       window.removeEventListener('pointerup', onPtrUp);
       window.removeEventListener('pointercancel', onPtrUp);
