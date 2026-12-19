@@ -1,0 +1,18 @@
+# Seguridad y Ciberseguridad (DECAL Hardening)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*.json
+*token*.json
+*secret*
+*password*
+id_rsa
+id_ed25519
+edge_tmp_*
+_edge_tmp_*
+*.bak
+*.log
+*.tmp

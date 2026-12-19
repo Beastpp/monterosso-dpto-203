@@ -1,0 +1,76 @@
+name: Security Audit
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  static-guard:
+    name: Static File & Secret Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Check forbidden files and API key patterns
+        shell: bash
+        run: |
+          node <<'EOF'
+          const fs = require('fs');
+          const path = require('path');
+          const forbidden = /(?:^|[\\/])(?:\.env(?:\..+)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx|.*credentials.*\.json|.*token.*\.json|.*secret.*|id_rsa|id_ed25519)$/i;
+          const patterns = [
+            ['Google API Key', /AIza[0-9A-Za-z\-_]{35}/],
+            ['GitHub PAT', /ghp_[0-9A-Za-z]{36}/],
+            ['GitHub OAuth', /gho_[0-9A-Za-z]{36}/],
+            ['GitHub Fine PAT', /github_pat_[0-9A-Za-z_]{22,}/],
+            ['OpenAI/Anthropic Key', /sk-[0-9A-Za-z\-_]{20,}/],
+            ['AWS Access Key', /AKIA[0-9A-Z]{16}/],
+            ['Private Key Block', /-----BEGIN (?:RSA |EC |OPENSSH |PGP |DSA )?PRIVATE KEY-----/],
+          ];
+          const textExt = /\.(html|htm|js|mjs|cjs|ts|json|py|ps1|sh|bat|yml|yaml|md|txt|css|xml|ini|cfg)$/i;
+          const errors = [];
+          function walk(dir) {
+            for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+              if (ent.name === '.git' || ent.name === 'node_modules') continue;
+              const full = path.join(dir, ent.name);
+              const rel = path.relative('.', full).replace(/\\/g, '/');
+              if (ent.isDirectory()) { walk(full); continue; }
+              if (forbidden.test(rel)) errors.push('Forbidden file: ' + rel);
+            if (/\.(xlsx|xls|sql|sqlite|db)$/i.test(rel)) errors.push('Public data file blocked: ' + rel);
+              if (rel.startsWith('.github/workflows/security-audit.yml')) continue;
+              if (textExt.test(rel) && fs.statSync(full).size < 4 * 1024 * 1024) {
+                const txt = fs.readFileSync(full, 'utf8');
+                for (const [label, re] of patterns) {
+                  if (re.test(txt)) errors.push(`${label} pattern found in ${rel}`);
+                }
+              }
+            }
+          }
+          walk('.');
+          if (errors.length) {
+            console.error('SECURITY GUARD FAILED:\n' + errors.map(e => ' - ' + e).join('\n'));
+            process.exit(1);
+          }
+          console.log('Static security guard PASSED.');
+          EOF
